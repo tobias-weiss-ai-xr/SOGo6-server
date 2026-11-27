@@ -1,4 +1,4 @@
-from typing import Any, Generator
+from typing import Any, Generator, Iterator
 from abc import abstractmethod, ABCMeta
 
 from app.utils.logger.logger import logger
@@ -58,7 +58,7 @@ class ClientSQL(metaclass=ABCMeta):
     def select_from_table(self, table_name: str, column_tuple: tuple[str, ...], condition: Condition,
                           offset: int = 0, limit: int = 0,
                           sort_by: str | None = None, order: Order = Order.ASC,
-                          rank_by: FullTextCondition | None = None) -> Generator[tuple[Any, ...]]:
+                          rank_by: FullTextCondition | None = None) -> Iterator[tuple[Any, ...]]:
         """
         select values from a table
 
@@ -93,7 +93,7 @@ class ClientSQL(metaclass=ABCMeta):
         sort_by: str | None = None,
         order: Order = Order.ASC,
         limit: int = 0,
-    ) -> Generator[tuple[Any, ...]]:
+    ) -> Iterator[tuple[Any, ...]]:
         """Select values from several tables using INNER JOIN.
 
         Column names and condition param_names support qualified names (table.column).
