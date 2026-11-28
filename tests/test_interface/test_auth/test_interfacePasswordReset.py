@@ -225,3 +225,48 @@ class TestResetPassword:
         interface.reset_password("valid_token", "newpass123")
         assert len(mark_used_called) == 1
         assert mark_used_called[0] == 42  # token id from fake module
+
+
+class TestSmtpEndpoint:
+    """The reset mail goes to the in-network Stalwart: container port, not the
+    host-published one (20025 exists only on the Docker host; inside the
+    compose network it is 25). Both overridable via env for a relay outside
+    the network."""
+
+    def _request(self, interface, monkeypatch):
+        mock_admin = MagicMock()
+        mock_admin.list_users.return_value = (1, [
+            {"uid": "alice", "domain": "example.org", "mail": "alice@example.org", "cn": "Alice"}
+        ])
+        monkeypatch.setattr(
+            "app.module.admin.ModuleAdminUser.ModuleAdminUser",
+            lambda **kw: mock_admin,
+        )
+        monkeypatch.setattr(
+            "app.config.init_config.init_get_user_domain_settings",
+            lambda user: {"AUTH_SETTINGS": {"SOGO_D_PWD_RECOVERY": True}},
+        )
+        captured = {}
+        def capture_email(recipient_email, recipient_name, reset_link, **kw):
+            captured.update(kw)
+        interface.module.send_reset_email = capture_email
+        interface.request_reset("alice")
+        return captured
+
+    def test_default_is_the_in_network_mx_port(self, interface, monkeypatch):
+        monkeypatch.delenv("SOGO_SMTP_SERVER", raising=False)
+        monkeypatch.delenv("SOGO_SMTP_PORT", raising=False)
+        kw = self._request(interface, monkeypatch)
+        assert (kw["smtp_host"], kw["smtp_port"]) == ("sogo6-stalwart", 25)
+
+    def test_env_overrides_for_a_relay_outside_the_network(self, interface, monkeypatch):
+        monkeypatch.setenv("SOGO_SMTP_SERVER", "mailrelay.example.org")
+        monkeypatch.setenv("SOGO_SMTP_PORT", "587")
+        kw = self._request(interface, monkeypatch)
+        assert (kw["smtp_host"], kw["smtp_port"]) == ("mailrelay.example.org", 587)
+
+    def test_unparseable_port_falls_back_to_the_default(self, interface, monkeypatch):
+        monkeypatch.setenv("SOGO_SMTP_PORT", "smtp")
+        kw = self._request(interface, monkeypatch)
+        assert kw["smtp_port"] == 25
+

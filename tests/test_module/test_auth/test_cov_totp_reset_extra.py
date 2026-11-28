@@ -511,8 +511,9 @@ class TestSendResetEmail:
             recipient_name="Alice",
             reset_link="http://x/reset?t=abc",
         )
+        # in-network container port (MX), not the host-published 20025
         mock_smtp.assert_called_once_with(
-            host="sogo6-stalwart", port=20025, timeout=10
+            host="sogo6-stalwart", port=25, timeout=10
         )
         server.send_message.assert_called_once()
 

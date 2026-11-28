@@ -303,3 +303,40 @@ class TestSendResetEmail:
             recipient_name="Alice",
             reset_link="http://x/reset?t=abc",
         )
+
+
+class TestSendResetEmailDefaults:
+    """Without explicit SMTP arguments and without SMTP settings the module
+    must target the in-network Stalwart MX port (25), never the host-published
+    20025 that does not exist inside the compose network."""
+
+    def test_default_port_is_the_in_network_mx_port(self, module, monkeypatch):
+        import smtplib as smtplib_module
+
+        class NoSmtpSettings:
+            SOGO_P_DB_TYPE = "PostgreSQL"
+            SOGO_P_PUBLIC_BASE_URL = "http://localhost:3000"
+
+            def get_db_settings(self):
+                return {"host": "localhost", "database": "test"}
+
+        seen = {}
+        class FakeSMTP:
+            def __init__(self, host, port, timeout=None):
+                seen["host"], seen["port"] = host, port
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+            def send_message(self, msg):
+                seen["to"] = msg["To"]
+
+        monkeypatch.setattr(smtplib_module, "SMTP", FakeSMTP)
+        module.process_settings = NoSmtpSettings()
+        module.send_reset_email(
+            recipient_email="a@example.org",
+            recipient_name="Alice",
+            reset_link="http://x/reset?t=abc",
+        )
+        assert (seen["host"], seen["port"]) == ("sogo6-stalwart", 25)
+        assert seen["to"] == "a@example.org"

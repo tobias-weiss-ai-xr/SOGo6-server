@@ -6,6 +6,7 @@ responses.
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
 from app.module.auth.ModulePasswordReset import ModulePasswordReset
@@ -16,9 +17,28 @@ from app.utils.logger.logger import logger_api
 if TYPE_CHECKING:
     from app.config.settings.ProcessSetting import ProcessSetting
 
-# Default SMTP configuration for Stalwart
+# SMTP relay for the reset mail. The server is an in-network client of the
+# compose stack, so the default is Stalwart's container port 25 (MX). 20025 is
+# the host-published port; inside the network nothing listens there (connection
+# refused), which silently dropped every reset mail. Override both for a relay
+# outside the compose network.
 SMTP_HOST = "sogo6-stalwart"
-SMTP_PORT = 20025
+SMTP_PORT = 25
+
+
+def smtp_endpoint() -> tuple[str, int]:
+    """``(host, port)`` of the reset-mail relay: ``SOGO_SMTP_SERVER`` /
+    ``SOGO_SMTP_PORT`` when set, the in-network Stalwart otherwise."""
+    host = os.environ.get("SOGO_SMTP_SERVER", SMTP_HOST)
+    raw_port = os.environ.get("SOGO_SMTP_PORT", "")
+    try:
+        return host, int(raw_port)
+    except ValueError:
+        if raw_port:
+            logger_api.warning(
+                "SOGO_SMTP_PORT=%r is not a port number, using %d", raw_port, SMTP_PORT
+            )
+        return host, SMTP_PORT
 
 # Rate-limit window (seconds)
 RATE_LIMIT_WINDOW = 300  # 5 minutes
@@ -113,12 +133,13 @@ class InterfacePasswordReset:
         # 6. Send email (best-effort)
         if user_email:
             try:
+                smtp_host, smtp_port = smtp_endpoint()
                 self.module.send_reset_email(
                     recipient_email=user_email,
                     recipient_name=user_name,
                     reset_link=reset_link,
-                    smtp_host=SMTP_HOST,
-                    smtp_port=SMTP_PORT,
+                    smtp_host=smtp_host,
+                    smtp_port=smtp_port,
                 )
             except Exception:
                 pass  # Already logged in the module  # best-effort: keep fallback/default value on failure

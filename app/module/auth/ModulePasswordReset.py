@@ -253,7 +253,8 @@ class ModulePasswordReset:
         if smtp_host is None:
             smtp_host = getattr(self.process_settings, "SOGO_P_SMTP_SERVER", "sogo6-stalwart")
         if smtp_port is None:
-            smtp_port = getattr(self.process_settings, "SOGO_P_SMTP_PORT", 20025)
+            # in-network container port (MX); 20025 is only the host-published one
+            smtp_port = getattr(self.process_settings, "SOGO_P_SMTP_PORT", 25)
 
         # Read sender address from config or use default
         from_addr = getattr(self.process_settings, "SOGO_P_SMTP_FROM", "noreply@sogo6.local")
