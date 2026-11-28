@@ -115,3 +115,32 @@ class TestCheckDataForSogoSchemas:
         with pytest.raises(ValidationError):
             check_data_for_sogo_schemas(
                 {"DEP": {"mode": "advanced"}}, lambda: [s])
+
+    def test_flat_setting_name_is_nested_into_its_section(self):
+        # PATCH body {"settings": {"SOGO_D_PWD_RECOVERY": true}} used to be
+        # dropped without a word: 200 and nothing changed
+        out = check_data_for_sogo_schemas(
+            {"count": 1, "PLAIN": {"name": "a"}},
+            lambda: [make_plain_schema(), make_duplicable_schema()],
+        )
+        assert out["PLAIN"] == {"name": "a", "count": 1}
+        assert out["DUP"] == {}
+
+    def test_unknown_top_level_key_is_rejected(self):
+        with pytest.raises(ValidationError) as ei:
+            check_data_for_sogo_schemas({"NOPE": {"x": 1}}, lambda: [make_plain_schema()])
+        assert "NOPE" in ei.value.messages
+
+    def test_setting_name_in_several_sections_asks_for_the_section(self):
+        def make_other_schema():
+            class OtherSchema(SogoSchema):
+                subparent = "OTHER"
+                count = fields.Integer()
+
+            return OtherSchema
+
+        with pytest.raises(ValidationError) as ei:
+            check_data_for_sogo_schemas({"count": 1}, lambda: [make_plain_schema(), make_other_schema()])
+        message = str(ei.value.messages["count"])
+        assert "PLAIN" in message and "OTHER" in message
+

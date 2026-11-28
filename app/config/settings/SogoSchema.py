@@ -75,8 +75,9 @@ def check_data_for_sogo_schemas(data: dict, get_all_schemas: Callable[[], list[T
     :raises: ValidationError()
     """
     updated_data = {}
-    for schema in get_all_schemas():
-        check_schema = schema()
+    schemas = [schema() for schema in get_all_schemas()]
+    data = _nest_flat_settings(data, schemas)
+    for check_schema in schemas:
         if check_schema.is_duplicable:
             updated_data_dict: dict = {}
             data_dict: dict[str, dict] = data.get(check_schema.subparent, {})
@@ -89,3 +90,41 @@ def check_data_for_sogo_schemas(data: dict, get_all_schemas: Callable[[], list[T
             updated_value = check_schema.load(data_values, unknown=EXCLUDE, partial=not inject_defaults)
             updated_data[check_schema.subparent] = updated_value
     return updated_data
+
+
+def _nest_flat_settings(data: dict, schemas: list[SogoSchema]) -> dict:
+    """Return ``data`` with setting names given at the top level moved into
+    their section.
+
+    ``{"SOGO_D_PWD_RECOVERY": True}`` instead of ``{"AUTH_SETTINGS": {...}}``
+    used to be dropped without a word - the PATCH answered 200 and changed
+    nothing. A name that is neither a section nor a setting, or that lives in
+    more than one section, is a validation error.
+    """
+    sections = {schema.subparent for schema in schemas}
+    homes: dict[str, list[str]] = {}
+    for schema in schemas:
+        for name in schema.fields:
+            homes.setdefault(name, []).append(schema.subparent)
+
+    nested = {key: dict(value) if isinstance(value, dict) else value for key, value in data.items()}
+    errors: dict[str, list[str]] = {}
+    for key, value in data.items():
+        if key in sections:
+            continue
+        home = homes.get(key)
+        if not home:
+            errors[key] = [
+                "Unknown settings section or setting name - nest setting names under "
+                "their section, e.g. AUTH_SETTINGS"
+            ]
+        elif len(home) > 1:
+            errors[key] = [
+                f"Defined in several sections ({', '.join(sorted(home))}) - nest it under the one to change"
+            ]
+        else:
+            nested.setdefault(home[0], {})[key] = value
+    if errors:
+        raise ValidationError(errors)
+    return nested
+
