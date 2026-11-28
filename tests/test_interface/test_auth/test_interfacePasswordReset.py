@@ -59,9 +59,9 @@ class FakeModuleAdminUser:
     def __init__(self, *a, **kw):
         pass
 
-    def list_users(self, query, page, per_page):
+    def get_user(self, uid):
         # Default: user found
-        return (1, [{"uid": query, "domain": "example.org", "mail": f"{query}@example.org", "cn": query}])
+        return {"uid": uid, "domain": "example.org", "mail": f"{uid}@example.org", "cn": uid}
 
 
 @pytest.fixture
@@ -76,9 +76,11 @@ def interface():
 
 class TestRequestReset:
     def test_user_not_found_returns_requested_true(self, interface, monkeypatch):
-        # Patch ModuleAdminUser to return no users
+        # Patch ModuleAdminUser: exact lookup raises (unknown uid)
         mock_admin = MagicMock()
-        mock_admin.list_users.return_value = (0, [])
+        mock_admin.get_user.side_effect = RequestException(
+            "not found", error=err.ERROR_USER_PROFILE_NOT_FOUND
+        )
         monkeypatch.setattr(
             "app.module.admin.ModuleAdminUser.ModuleAdminUser",
             lambda **kw: mock_admin,
@@ -89,9 +91,7 @@ class TestRequestReset:
 
     def test_user_found_creates_token(self, interface, monkeypatch):
         mock_admin = MagicMock()
-        mock_admin.list_users.return_value = (1, [
-            {"uid": "alice", "domain": "example.org", "mail": "alice@example.org", "cn": "Alice"}
-        ])
+        mock_admin.get_user.return_value = {"uid": "alice", "domain": "example.org", "mail": "alice@example.org", "cn": "Alice"}
         monkeypatch.setattr(
             "app.module.admin.ModuleAdminUser.ModuleAdminUser",
             lambda **kw: mock_admin,
@@ -107,9 +107,7 @@ class TestRequestReset:
 
     def test_domain_recovery_disabled_returns_requested_true(self, interface, monkeypatch):
         mock_admin = MagicMock()
-        mock_admin.list_users.return_value = (1, [
-            {"uid": "alice", "domain": "example.org", "mail": "alice@example.org", "cn": "Alice"}
-        ])
+        mock_admin.get_user.return_value = {"uid": "alice", "domain": "example.org", "mail": "alice@example.org", "cn": "Alice"}
         monkeypatch.setattr(
             "app.module.admin.ModuleAdminUser.ModuleAdminUser",
             lambda **kw: mock_admin,
@@ -124,9 +122,7 @@ class TestRequestReset:
 
     def test_rate_limited_returns_requested_true(self, interface, monkeypatch):
         mock_admin = MagicMock()
-        mock_admin.list_users.return_value = (1, [
-            {"uid": "alice", "domain": "example.org", "mail": "alice@example.org", "cn": "Alice"}
-        ])
+        mock_admin.get_user.return_value = {"uid": "alice", "domain": "example.org", "mail": "alice@example.org", "cn": "Alice"}
         monkeypatch.setattr(
             "app.module.admin.ModuleAdminUser.ModuleAdminUser",
             lambda **kw: mock_admin,
@@ -143,9 +139,7 @@ class TestRequestReset:
 
     def test_builds_reset_link_with_base_url(self, interface, monkeypatch):
         mock_admin = MagicMock()
-        mock_admin.list_users.return_value = (1, [
-            {"uid": "alice", "domain": "example.org", "mail": "alice@example.org", "cn": "Alice"}
-        ])
+        mock_admin.get_user.return_value = {"uid": "alice", "domain": "example.org", "mail": "alice@example.org", "cn": "Alice"}
         monkeypatch.setattr(
             "app.module.admin.ModuleAdminUser.ModuleAdminUser",
             lambda **kw: mock_admin,
@@ -163,6 +157,61 @@ class TestRequestReset:
         assert len(captured_link) == 1
         assert "FAKE_TOKEN_alice" in captured_link[0]
         assert "http://localhost:3000" in captured_link[0]
+
+
+    LDAP_RECORD = {
+        "uid": ["alice@example.org"],
+        "mail": ["alice@example.org", "alice.alias@example.org"],
+        "cn": ["Alice", "Alice Example"],
+    }
+
+    def _wire(self, interface, monkeypatch, record, recovery=True):
+        mock_admin = MagicMock()
+        mock_admin.get_user.return_value = record
+        monkeypatch.setattr(
+            "app.module.admin.ModuleAdminUser.ModuleAdminUser",
+            lambda **kw: mock_admin,
+        )
+        seen = {}
+        def settings_for(user):
+            seen["domain"] = user.domain
+            return {"AUTH_SETTINGS": {"SOGO_D_PWD_RECOVERY": recovery}}
+        monkeypatch.setattr("app.config.init_config.init_get_user_domain_settings", settings_for)
+        captured = {}
+        def capture_token(user_uid, ttl=3600):
+            captured["uid"] = user_uid
+            return "tok-" + str(user_uid)
+        def capture_email(recipient_email, recipient_name, reset_link, **kw):
+            captured.update(email=recipient_email, name=recipient_name, link=reset_link)
+        interface.module.create_reset_token = capture_token
+        interface.module.send_reset_email = capture_email
+        return mock_admin, seen, captured
+
+    def test_lookup_is_the_exact_uid_not_a_substring_search(self, interface, monkeypatch):
+        # "testuser" used to resolve to whichever matching uid sorted first (testuser2@…)
+        mock_admin, _, captured = self._wire(interface, monkeypatch, self.LDAP_RECORD)
+        interface.request_reset("alice@example.org")
+        mock_admin.get_user.assert_called_once_with("alice@example.org")
+        mock_admin.list_users.assert_not_called()
+
+    def test_list_valued_ldap_attributes_become_strings(self, interface, monkeypatch):
+        # parse_python_ldap_record yields every attribute as a list; uid went
+        # into the SQL parameter and mail into msg["To"] as lists
+        _, seen, captured = self._wire(interface, monkeypatch, self.LDAP_RECORD)
+        interface.request_reset("alice@example.org")
+        assert captured["uid"] == "alice@example.org"
+        assert captured["email"] == "alice@example.org"
+        assert captured["name"] == "Alice"
+        assert captured["link"] == (
+            "http://localhost:3000/auth/password-reset?token=tok-alice@example.org"
+        )
+
+    def test_empty_attributes_fall_back_to_the_requested_username(self, interface, monkeypatch):
+        # no mail address → nothing to send, but the token is still for the requested uid
+        _, seen, captured = self._wire(interface, monkeypatch, {"uid": [], "mail": [], "cn": []})
+        interface.request_reset("alice@example.org")
+        assert captured["uid"] == "alice@example.org"
+        assert "email" not in captured
 
 
 class TestVerifyToken:
@@ -235,9 +284,7 @@ class TestSmtpEndpoint:
 
     def _request(self, interface, monkeypatch):
         mock_admin = MagicMock()
-        mock_admin.list_users.return_value = (1, [
-            {"uid": "alice", "domain": "example.org", "mail": "alice@example.org", "cn": "Alice"}
-        ])
+        mock_admin.get_user.return_value = {"uid": "alice", "domain": "example.org", "mail": "alice@example.org", "cn": "Alice"}
         monkeypatch.setattr(
             "app.module.admin.ModuleAdminUser.ModuleAdminUser",
             lambda **kw: mock_admin,

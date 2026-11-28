@@ -7,7 +7,7 @@ responses.
 from __future__ import annotations
 
 import os
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.module.auth.ModulePasswordReset import ModulePasswordReset
 from app.utils.api.ApiBaseResponse import create_api_base_response
@@ -40,6 +40,20 @@ def smtp_endpoint() -> tuple[str, int]:
             )
         return host, SMTP_PORT
 
+
+def _scalar(value: Any) -> str:
+    """First value of a user attribute as a string.
+
+    ``parse_python_ldap_record`` yields every attribute as a list; the reset
+    flow needs strings (SQL parameter, recipient address, display name) — a
+    list as uid failed the SQL parameter conversion and a list as mail made
+    ``msg["To"]`` unusable.
+    """
+    if isinstance(value, (list, tuple)):
+        return str(value[0]) if value else ""
+    return "" if value is None else str(value)
+
+
 # Rate-limit window (seconds)
 RATE_LIMIT_WINDOW = 300  # 5 minutes
 
@@ -59,7 +73,7 @@ class InterfacePasswordReset:
 
         Checks:
         1. Domain allows password recovery.
-        2. User exists (via ModuleAdminUser list).
+        2. User exists (exact uid via ModuleAdminUser.get_user).
         3. Rate-limit: no more than N tokens per time window.
         4. Generate token, send email, return success.
 
@@ -73,20 +87,18 @@ class InterfacePasswordReset:
 
         try:
             admin_module = ModuleAdminUser(process_settings=self.process_settings)
-            total, user_list = admin_module.list_users(query=username, page=1, per_page=1)
+            # Exact uid. A substring search resolved "testuser" to whichever
+            # matching uid sorted first — testuser2@example.org — and reset that
+            # account instead of the requested one.
+            user_entry = admin_module.get_user(username)
         except Exception as exc:
-            logger_api.warning("Password-reset user lookup failed for %s: %s", username, exc)
+            logger_api.info("Password-reset requested for unknown user=%s: %s", username, exc)
             return create_api_base_response({"requested": True})
 
-        if not user_list:
-            logger_api.info("Password-reset requested for unknown user=%s", username)
-            return create_api_base_response({"requested": True})
-
-        user_entry = user_list[0]
-        user_uid = user_entry.get("uid") or user_entry.get("username", username)
-        domain = user_entry.get("domain", "")
-        user_email = user_entry.get("mail", "") or user_entry.get("email", "")
-        user_name = user_entry.get("cn", "") or user_entry.get("displayName", username)
+        user_uid = _scalar(user_entry.get("uid") or user_entry.get("username", username)) or username
+        domain = _scalar(user_entry.get("domain", ""))
+        user_email = _scalar(user_entry.get("mail") or user_entry.get("email", ""))
+        user_name = _scalar(user_entry.get("cn") or user_entry.get("displayName", username)) or username
 
         # 2. Check domain allows password recovery
         try:
