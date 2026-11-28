@@ -6,9 +6,7 @@ existing integration fixtures; skips gracefully where the stack is absent.
 import json
 import time
 
-
 import pytest
-
 
 
 @pytest.fixture
@@ -18,14 +16,14 @@ def mint_token(app):
     Mirrors POST /api/user/v1/api-tokens: metadata + hash index + user index,
     with the encrypted user_session blob so requests rebuild a full User.
     """
-    from app.api.v1.user import ApiApiTokens as m
-    from app.auth.User import User
-    from app.service import sogo_cache
     from json import dumps as js_dumps
 
-    from app.module.user.ModuleUserProfile import ModuleUserProfile
+    from app.api.v1.user import ApiApiTokens as m
+    from app.auth.User import User
     from app.config.init_config import init_get_system_and_default_domain_settings
     from app.config.settings.ProcessSetting import process_config
+    from app.module.user.ModuleUserProfile import ModuleUserProfile
+    from app.service import sogo_cache
 
     _system, default_domain_settings = init_get_system_and_default_domain_settings()
 
@@ -71,7 +69,6 @@ class TestAgentHappyPaths:
 
         # revoke (delete from token store = what DELETE /api-tokens/{id} does)
         from app.api.v1.user import ApiApiTokens as m
-        from app.auth.User import User
         from app.service import sogo_cache
         sogo_cache().delete(f"{m._API_TOKEN_PREFIX}agent-it:{token_id}")
 
@@ -109,7 +106,9 @@ class TestScopeEnforcement:
 
         resp = client.post(
             "/api/user/v1/agent/calendar/events",
-            data=json.dumps({"title": "nope"}),
+            data=json.dumps({"title": "nope",
+                             "start": "2026-12-01T00:00:00Z",
+                             "end":   "2026-12-01T01:00:00Z"}),
             content_type="application/json",
             headers={"Authorization": f"Bearer {token}"},
         )
