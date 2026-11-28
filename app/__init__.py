@@ -120,10 +120,15 @@ def create_app(sogo_state: int) -> Flask:
     """
     app = Flask(__name__)
 
-    # Trust X-Forwarded-* headers from the reverse proxy (Traefik).
-    # Without this, Flask generates redirect URLs (e.g. trailing-slash 308)
-    # with ``http://`` instead of ``https://``.
-    app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
+    # Trust X-Forwarded-* headers from the one reverse proxy in front (nginx /
+    # Traefik). x_proto/x_host: without them Flask generates redirect URLs (e.g.
+    # trailing-slash 308) with ``http://`` instead of ``https://``. x_for: the
+    # proxy appends the client address to X-Forwarded-For and this makes it
+    # ``request.remote_addr`` — the key of the per-IP login and API rate limits
+    # and of the audit logs (Werkzeug's default too, spelled out so the
+    # reliance stays visible). One hop = the address the proxy appended wins,
+    # whatever a client put into the header itself.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1, x_for=1)
 
     # Backward-compat: rewrite /SOGo/dav/* → /caldav/* or /carddav/* so SOGo5 DAV clients
     # (Apple Calendar, Thunderbird, etc.) can use the legacy /SOGo/dav/ path.
