@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Server pre-commit: ruff's F rules (undefined names, unused imports, syntax
+# errors) on staged Python files - catches what breaks import/collection before
+# the 20-minute suite does. Enable: git config core.hooksPath .githooks
+set -euo pipefail
+ruff_bin=$( [ -x .venv/bin/ruff ] && echo .venv/bin/ruff || echo ruff )
+mapfile -t files < <(git diff --cached --name-only --diff-filter=ACMR -- '*.py')
+[ "${#files[@]}" -eq 0 ] && exit 0
+exec "$ruff_bin" check --select F,E9 --output-format concise "${files[@]}"
