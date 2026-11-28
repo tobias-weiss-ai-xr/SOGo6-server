@@ -106,7 +106,10 @@ def test_record_dependency_health_sets_gauges():
 # honest probes
 # ---------------------------------------------------------------- #
 
+@pytest.mark.skipif(not _redis_available(), reason="real Redis required")
 def test_check_redis_ok_when_local_redis_up():
+    # honest probe: needs the Redis at SOGO_P_REDIS_URL (tests default to the
+    # compose hostname, which only resolves inside the stack)
     res = check_redis()
     assert res["status"] == "ok"
     assert res["latency_ms"] >= 0
