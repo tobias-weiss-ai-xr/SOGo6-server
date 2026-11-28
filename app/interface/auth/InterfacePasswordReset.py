@@ -6,10 +6,9 @@ responses.
 
 from __future__ import annotations
 
-import os
 from typing import TYPE_CHECKING, Any
 
-from app.module.auth.ModulePasswordReset import ModulePasswordReset
+from app.module.auth.ModulePasswordReset import ModulePasswordReset, smtp_endpoint  # noqa: F401 (re-exported)
 from app.utils.api.ApiBaseResponse import create_api_base_response
 from app.utils.exceptions import RequestException
 from app.utils.logger.logger import logger_api
@@ -22,27 +21,6 @@ if TYPE_CHECKING:
 # the host-published port; inside the network nothing listens there (connection
 # refused), which silently dropped every reset mail. Override both for a relay
 # outside the compose network.
-SMTP_HOST = "sogo6-stalwart"
-SMTP_PORT = 25
-SUBMISSION_PORT = 465
-
-
-def smtp_endpoint() -> tuple[str, int]:
-    """``(host, port)`` of the reset-mail relay: ``SOGO_SMTP_SERVER`` /
-    ``SOGO_SMTP_PORT`` when set; with credentials (``SOGO_SMTP_USER``) the
-    submission port 465 (implicit TLS); the in-network Stalwart MX (25)
-    otherwise."""
-    host = os.environ.get("SOGO_SMTP_SERVER", SMTP_HOST)
-    raw_port = os.environ.get("SOGO_SMTP_PORT", "")
-    default_port = SUBMISSION_PORT if os.environ.get("SOGO_SMTP_USER") else SMTP_PORT
-    try:
-        return host, int(raw_port)
-    except ValueError:
-        if raw_port:
-            logger_api.warning(
-                "SOGO_SMTP_PORT=%r is not a port number, using %d", raw_port, default_port
-            )
-        return host, default_port
 
 
 def _scalar(value: Any) -> str:

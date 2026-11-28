@@ -40,6 +40,27 @@ DEFAULT_TOKEN_TTL_SECONDS: int = 3600  # 1 hour
 # Token byte-length before hex encoding → 64 hex chars
 TOKEN_BYTES: int = 32
 
+SMTP_HOST = "sogo6-stalwart"
+SMTP_PORT = 25  # in-network container port (MX); 20025 is only the host-published one
+SUBMISSION_PORT = 465  # implicit TLS, authenticated
+
+
+def smtp_endpoint() -> tuple[str, int]:
+    """``(host, port)`` of the reset-mail relay: ``SOGO_SMTP_SERVER`` /
+    ``SOGO_SMTP_PORT`` when set; with credentials (``SOGO_SMTP_USER``) the
+    submission port 465; the in-network Stalwart MX (25) otherwise."""
+    host = os.environ.get("SOGO_SMTP_SERVER", SMTP_HOST)
+    raw_port = os.environ.get("SOGO_SMTP_PORT", "")
+    default_port = SUBMISSION_PORT if os.environ.get("SOGO_SMTP_USER") else SMTP_PORT
+    try:
+        return host, int(raw_port)
+    except ValueError:
+        if raw_port:
+            logger_api.warning(
+                "SOGO_SMTP_PORT=%r is not a port number, using %d", raw_port, default_port
+            )
+        return host, default_port
+
 
 class ModulePasswordReset:
     """Core password-reset logic: token lifecycle & LDAP update."""
@@ -250,27 +271,25 @@ class ModulePasswordReset:
         process settings when not explicitly provided.
         """
         
-        # Read SMTP settings from process config if not overridden
-        if smtp_host is None:
-            smtp_host = getattr(self.process_settings, "SOGO_P_SMTP_SERVER", "sogo6-stalwart")
-        if smtp_port is None:
-            # in-network container port (MX); 20025 is only the host-published one
-            smtp_port = getattr(self.process_settings, "SOGO_P_SMTP_PORT", 25)
+        # Read SMTP settings from the environment if not overridden
+        if smtp_host is None or smtp_port is None:
+            env_host, env_port = smtp_endpoint()
+            smtp_host = smtp_host if smtp_host is not None else env_host
+            smtp_port = smtp_port if smtp_port is not None else env_port
 
         # Credentials turn the unauthenticated MX hop into an authenticated
         # submission. Over :25 Stalwart scores the mail as inbound mail from a
         # stranger (SPF, DKIM, DMARC fail -> Junk); authenticated it is ham.
-        smtp_user = os.environ.get("SOGO_SMTP_USER") or getattr(self.process_settings, "SOGO_P_SMTP_USER", None)
-        smtp_pass = os.environ.get("SOGO_SMTP_PASS") or getattr(self.process_settings, "SOGO_P_SMTP_PASS", None)
+        smtp_user = os.environ.get("SOGO_SMTP_USER")
+        smtp_pass = os.environ.get("SOGO_SMTP_PASS")
 
-        # Sender: SOGO_SMTP_FROM, else the process setting, else the SMTP
-        # account (the MTA refuses a From the account does not own), else
-        # noreply@<recipient domain>. A fixed sender in a domain that does not
-        # exist (the former noreply@sogo6.local) lands in Junk.
+        # Sender: SOGO_SMTP_FROM, else the SMTP account (the MTA refuses a
+        # From the account does not own), else noreply@<recipient domain>. A
+        # fixed sender in a domain that does not exist (the former
+        # noreply@sogo6.local) lands in Junk.
         recipient_domain = recipient_email.rpartition("@")[2]
         from_addr = (
             os.environ.get("SOGO_SMTP_FROM")
-            or getattr(self.process_settings, "SOGO_P_SMTP_FROM", None)
             or smtp_user
             or (f"noreply@{recipient_domain}" if recipient_domain else "noreply@localhost")
         )

@@ -348,7 +348,7 @@ class TestResetMailSender:
     that does not exist - SPF, DKIM and DMARC all fail and the mail lands in
     the Junk folder."""
 
-    def _send(self, module, monkeypatch, env=None, settings_from=..., recipient="a@example.org"):
+    def _send(self, module, monkeypatch, env=None, recipient="a@example.org"):
         import smtplib as smtplib_module
 
         for k in ("SOGO_SMTP_FROM",):
@@ -362,18 +362,20 @@ class TestResetMailSender:
             def get_db_settings(self):
                 return {"host": "localhost", "database": "test"}
 
-        if settings_from is not ...:
-            Settings.SOGO_P_SMTP_FROM = settings_from
         module.process_settings = Settings()
 
         sent = {}
         class FakeSMTP:
             def __init__(self, host, port, timeout=None):
-                pass
+                sent["endpoint"] = (host, port)
             def __enter__(self):
                 return self
             def __exit__(self, *exc):
                 return False
+            def starttls(self, context=None):
+                pass
+            def login(self, user, password):
+                sent["login"] = user
             def send_message(self, msg):
                 sent["from"] = msg["From"]
                 sent["to"] = msg["To"]
@@ -391,9 +393,13 @@ class TestResetMailSender:
         sent = self._send(module, monkeypatch, env="no-reply@uni.example")
         assert sent["from"] == "no-reply@uni.example"
 
-    def test_process_setting_beats_the_derived_default(self, module, monkeypatch):
-        sent = self._send(module, monkeypatch, settings_from="noreply@example.com")
-        assert sent["from"] == "noreply@example.com"
+    def test_with_credentials_the_account_is_the_sender(self, module, monkeypatch):
+        # the MTA refuses a From the account does not own; only SOGO_SMTP_FROM may override it
+        monkeypatch.setenv("SOGO_SMTP_USER", "noreply@example.org")
+        monkeypatch.setenv("SOGO_SMTP_PORT", "587")  # STARTTLS path: this fake patches smtplib.SMTP only
+        sent = self._send(module, monkeypatch)
+        assert sent["from"] == "noreply@example.org"
+        assert sent["login"] == "noreply@example.org"
 
 
 class TestAuthenticatedSubmission:
@@ -496,4 +502,28 @@ class TestAuthenticatedSubmission:
         assert seen["login"] == []
         assert seen["starttls"] is False
         assert seen["from"] == "noreply@example.org"
+
+
+class TestModuleEndpointFallback:
+    def test_module_called_without_arguments_follows_the_env(self, module, monkeypatch):
+        import smtplib as smtplib_module
+        for key in ("SOGO_SMTP_USER", "SOGO_SMTP_PASS", "SOGO_SMTP_TLS_VERIFY"):
+            monkeypatch.delenv(key, raising=False)
+        monkeypatch.setenv("SOGO_SMTP_SERVER", "mailrelay.example.org")
+        monkeypatch.delenv("SOGO_SMTP_PORT", raising=False)
+        seen = {}
+
+        class FakeSMTP:
+            def __init__(self, host, port, timeout=None):
+                seen["endpoint"] = (host, port)
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+            def send_message(self, msg):
+                pass
+
+        monkeypatch.setattr(smtplib_module, "SMTP", FakeSMTP)
+        module.send_reset_email(recipient_email="a@example.org", recipient_name="A", reset_link="http://x/t")
+        assert seen["endpoint"] == ("mailrelay.example.org", 25)
 

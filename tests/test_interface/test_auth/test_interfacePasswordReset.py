@@ -22,9 +22,6 @@ class FakeProcessSettings:
     """Fake process settings for testing."""
     SOGO_P_DB_TYPE = "PostgreSQL"
     SOGO_P_PUBLIC_BASE_URL = "http://localhost:3000"
-    SOGO_P_SMTP_SERVER = "smtp.example.com"
-    SOGO_P_SMTP_PORT = 587
-    SOGO_P_SMTP_FROM = "noreply@example.com"
 
     def get_db_settings(self):
         return {"host": "localhost", "database": "test"}
@@ -320,7 +317,7 @@ class TestSmtpEndpoint:
 
 class TestSmtpEndpointWithCredentials:
     def test_port_defaults_to_submission_465_when_credentials_are_set(self, monkeypatch):
-        from app.interface.auth.InterfacePasswordReset import smtp_endpoint
+        from app.module.auth.ModulePasswordReset import smtp_endpoint
 
         monkeypatch.delenv("SOGO_SMTP_SERVER", raising=False)
         monkeypatch.delenv("SOGO_SMTP_PORT", raising=False)
@@ -329,9 +326,8 @@ class TestSmtpEndpointWithCredentials:
         assert smtp_endpoint() == ("sogo6-stalwart", 465)
 
     def test_explicit_port_still_wins_with_credentials(self, monkeypatch):
-        from app.interface.auth.InterfacePasswordReset import smtp_endpoint
+        from app.module.auth.ModulePasswordReset import smtp_endpoint
 
         monkeypatch.setenv("SOGO_SMTP_PORT", "587")
         monkeypatch.setenv("SOGO_SMTP_USER", "noreply@example.org")
         assert smtp_endpoint() == ("sogo6-stalwart", 587)
-
