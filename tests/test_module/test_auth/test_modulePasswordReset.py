@@ -395,3 +395,105 @@ class TestResetMailSender:
         sent = self._send(module, monkeypatch, settings_from="noreply@example.com")
         assert sent["from"] == "noreply@example.com"
 
+
+class TestAuthenticatedSubmission:
+    """With SOGO_SMTP_USER/SOGO_SMTP_PASS the reset mail goes through
+    authenticated submission: implicit TLS on 465, STARTTLS elsewhere. Over
+    the bare MX port Stalwart scores it as inbound mail from a stranger (SPF,
+    DKIM, DMARC fail -> Junk); authenticated, the same mail is ingested as ham."""
+
+    SMTP_ENV = ("SOGO_SMTP_USER", "SOGO_SMTP_PASS", "SOGO_SMTP_TLS_VERIFY")
+
+    def _settings(self):
+        class Settings:
+            SOGO_P_DB_TYPE = "PostgreSQL"
+            SOGO_P_PUBLIC_BASE_URL = "http://localhost:3000"
+
+            def get_db_settings(self):
+                return {"host": "localhost", "database": "test"}
+        return Settings()
+
+    def _send(self, module, monkeypatch, env, port=None):
+        import smtplib as smtplib_module
+        for key in self.SMTP_ENV:
+            monkeypatch.delenv(key, raising=False)
+        for key, value in env.items():
+            monkeypatch.setenv(key, value)
+        module.process_settings = self._settings()
+        seen = {"login": [], "ssl": None, "starttls": False, "context": None}
+
+        class FakeSMTP:
+            def __init__(self, host, port, timeout=None):
+                seen["host"], seen["port"], seen["ctor"] = host, port, "SMTP"
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+            def starttls(self, context=None):
+                seen["starttls"] = True
+                seen["context"] = context
+            def login(self, user, password):
+                seen["login"].append((user, password))
+            def send_message(self, msg):
+                seen["from"] = msg["From"]
+
+        class FakeSMTP_SSL(FakeSMTP):
+            def __init__(self, host, port, timeout=None, context=None):
+                FakeSMTP.__init__(self, host, port, timeout)
+                seen["ctor"], seen["context"] = "SMTP_SSL", context
+
+        monkeypatch.setattr(smtplib_module, "SMTP", FakeSMTP)
+        monkeypatch.setattr(smtplib_module, "SMTP_SSL", FakeSMTP_SSL)
+        kwargs = {"smtp_port": port} if port is not None else {}
+        module.send_reset_email(
+            recipient_email="b@example.org", recipient_name="B",
+            reset_link="http://x/reset?t=abc", **kwargs,
+        )
+        return seen
+
+    def test_465_is_implicit_tls_with_login(self, module, monkeypatch):
+        seen = self._send(module, monkeypatch,
+                          {"SOGO_SMTP_USER": "noreply@example.org", "SOGO_SMTP_PASS": "s3cret"}, port=465)
+        assert seen["ctor"] == "SMTP_SSL"
+        assert seen["login"] == [("noreply@example.org", "s3cret")]
+        assert seen["starttls"] is False
+
+    def test_other_port_uses_starttls_with_login(self, module, monkeypatch):
+        seen = self._send(module, monkeypatch,
+                          {"SOGO_SMTP_USER": "noreply@example.org", "SOGO_SMTP_PASS": "s3cret"}, port=587)
+        assert seen["ctor"] == "SMTP"
+        assert seen["starttls"] is True
+        assert seen["login"] == [("noreply@example.org", "s3cret")]
+
+    def test_sender_defaults_to_the_smtp_account(self, module, monkeypatch):
+        # the MTA refuses a From the account does not own (501 5.5.4)
+        seen = self._send(module, monkeypatch,
+                          {"SOGO_SMTP_USER": "noreply@example.org", "SOGO_SMTP_PASS": "s3cret"}, port=465)
+        assert seen["from"] == "noreply@example.org"
+
+    def test_sender_env_still_wins_over_the_account(self, module, monkeypatch):
+        seen = self._send(module, monkeypatch,
+                          {"SOGO_SMTP_USER": "noreply@example.org", "SOGO_SMTP_PASS": "s3cret",
+                           "SOGO_SMTP_FROM": "no-reply@example.org"}, port=465)
+        assert seen["from"] == "no-reply@example.org"
+
+    def test_tls_verify_false_relaxes_the_self_signed_in_network_cert(self, module, monkeypatch):
+        import ssl
+        seen = self._send(module, monkeypatch,
+                          {"SOGO_SMTP_USER": "noreply@example.org", "SOGO_SMTP_PASS": "s3cret",
+                           "SOGO_SMTP_TLS_VERIFY": "false"}, port=465)
+        assert seen["context"].verify_mode == ssl.CERT_NONE
+        assert seen["context"].check_hostname is False
+
+    def test_tls_is_verified_by_default(self, module, monkeypatch):
+        import ssl
+        seen = self._send(module, monkeypatch,
+                          {"SOGO_SMTP_USER": "noreply@example.org", "SOGO_SMTP_PASS": "s3cret"}, port=465)
+        assert seen["context"].verify_mode == ssl.CERT_REQUIRED
+
+    def test_without_credentials_nothing_authenticates(self, module, monkeypatch):
+        seen = self._send(module, monkeypatch, {}, port=25)
+        assert seen["login"] == []
+        assert seen["starttls"] is False
+        assert seen["from"] == "noreply@example.org"
+

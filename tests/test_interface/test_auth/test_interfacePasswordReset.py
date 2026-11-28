@@ -317,3 +317,21 @@ class TestSmtpEndpoint:
         kw = self._request(interface, monkeypatch)
         assert kw["smtp_port"] == 25
 
+
+class TestSmtpEndpointWithCredentials:
+    def test_port_defaults_to_submission_465_when_credentials_are_set(self, monkeypatch):
+        from app.interface.auth.InterfacePasswordReset import smtp_endpoint
+
+        monkeypatch.delenv("SOGO_SMTP_SERVER", raising=False)
+        monkeypatch.delenv("SOGO_SMTP_PORT", raising=False)
+        monkeypatch.setenv("SOGO_SMTP_USER", "noreply@example.org")
+        monkeypatch.setenv("SOGO_SMTP_PASS", "s3cret")
+        assert smtp_endpoint() == ("sogo6-stalwart", 465)
+
+    def test_explicit_port_still_wins_with_credentials(self, monkeypatch):
+        from app.interface.auth.InterfacePasswordReset import smtp_endpoint
+
+        monkeypatch.setenv("SOGO_SMTP_PORT", "587")
+        monkeypatch.setenv("SOGO_SMTP_USER", "noreply@example.org")
+        assert smtp_endpoint() == ("sogo6-stalwart", 587)
+

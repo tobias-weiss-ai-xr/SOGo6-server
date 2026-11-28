@@ -24,21 +24,25 @@ if TYPE_CHECKING:
 # outside the compose network.
 SMTP_HOST = "sogo6-stalwart"
 SMTP_PORT = 25
+SUBMISSION_PORT = 465
 
 
 def smtp_endpoint() -> tuple[str, int]:
     """``(host, port)`` of the reset-mail relay: ``SOGO_SMTP_SERVER`` /
-    ``SOGO_SMTP_PORT`` when set, the in-network Stalwart otherwise."""
+    ``SOGO_SMTP_PORT`` when set; with credentials (``SOGO_SMTP_USER``) the
+    submission port 465 (implicit TLS); the in-network Stalwart MX (25)
+    otherwise."""
     host = os.environ.get("SOGO_SMTP_SERVER", SMTP_HOST)
     raw_port = os.environ.get("SOGO_SMTP_PORT", "")
+    default_port = SUBMISSION_PORT if os.environ.get("SOGO_SMTP_USER") else SMTP_PORT
     try:
         return host, int(raw_port)
     except ValueError:
         if raw_port:
             logger_api.warning(
-                "SOGO_SMTP_PORT=%r is not a port number, using %d", raw_port, SMTP_PORT
+                "SOGO_SMTP_PORT=%r is not a port number, using %d", raw_port, default_port
             )
-        return host, SMTP_PORT
+        return host, default_port
 
 
 def _scalar(value: Any) -> str:

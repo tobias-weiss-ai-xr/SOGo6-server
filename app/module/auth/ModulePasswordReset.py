@@ -257,13 +257,21 @@ class ModulePasswordReset:
             # in-network container port (MX); 20025 is only the host-published one
             smtp_port = getattr(self.process_settings, "SOGO_P_SMTP_PORT", 25)
 
-        # Sender: SOGO_SMTP_FROM, else the process setting, else noreply@<recipient
-        # domain. A fixed sender in a domain that does not exist (the former
-        # noreply@sogo6.local) fails SPF, DKIM and DMARC and lands in Junk.
+        # Credentials turn the unauthenticated MX hop into an authenticated
+        # submission. Over :25 Stalwart scores the mail as inbound mail from a
+        # stranger (SPF, DKIM, DMARC fail -> Junk); authenticated it is ham.
+        smtp_user = os.environ.get("SOGO_SMTP_USER") or getattr(self.process_settings, "SOGO_P_SMTP_USER", None)
+        smtp_pass = os.environ.get("SOGO_SMTP_PASS") or getattr(self.process_settings, "SOGO_P_SMTP_PASS", None)
+
+        # Sender: SOGO_SMTP_FROM, else the process setting, else the SMTP
+        # account (the MTA refuses a From the account does not own), else
+        # noreply@<recipient domain>. A fixed sender in a domain that does not
+        # exist (the former noreply@sogo6.local) lands in Junk.
         recipient_domain = recipient_email.rpartition("@")[2]
         from_addr = (
             os.environ.get("SOGO_SMTP_FROM")
             or getattr(self.process_settings, "SOGO_P_SMTP_FROM", None)
+            or smtp_user
             or (f"noreply@{recipient_domain}" if recipient_domain else "noreply@localhost")
         )
 
@@ -285,9 +293,24 @@ class ModulePasswordReset:
         msg.attach(MIMEText(body, "plain"))
 
         try:
-            _ = ssl.create_default_context()
-            with smtplib.SMTP(host=smtp_host, port=smtp_port, timeout=10) as server:
-                server.send_message(msg)
+            context = ssl.create_default_context()
+            if smtp_user and os.environ.get("SOGO_SMTP_TLS_VERIFY", "true").strip().lower() in ("0", "false", "no", "off"):
+                logger_api.warning(
+                    "SOGO_SMTP_TLS_VERIFY is off: the SMTP session to %s:%s is not verified", smtp_host, smtp_port
+                )
+                context.check_hostname = False
+                context.verify_mode = ssl.CERT_NONE
+            if smtp_user and smtp_port == 465:
+                # submissions: implicit TLS
+                with smtplib.SMTP_SSL(host=smtp_host, port=smtp_port, timeout=10, context=context) as server:
+                    server.login(smtp_user, smtp_pass or "")
+                    server.send_message(msg)
+            else:
+                with smtplib.SMTP(host=smtp_host, port=smtp_port, timeout=10) as server:
+                    if smtp_user:
+                        server.starttls(context=context)
+                        server.login(smtp_user, smtp_pass or "")
+                    server.send_message(msg)
             logger_api.info(
                 "Password-reset email sent to %s via %s:%s",
                 recipient_email,
