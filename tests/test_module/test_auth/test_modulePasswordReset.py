@@ -340,3 +340,58 @@ class TestSendResetEmailDefaults:
         )
         assert (seen["host"], seen["port"]) == ("sogo6-stalwart", 25)
         assert seen["to"] == "a@example.org"
+
+
+class TestResetMailSender:
+    """The From address: SOGO_SMTP_FROM, else the process setting, else
+    noreply@<recipient domain>. The old fixed noreply@sogo6.local is a domain
+    that does not exist - SPF, DKIM and DMARC all fail and the mail lands in
+    the Junk folder."""
+
+    def _send(self, module, monkeypatch, env=None, settings_from=..., recipient="a@example.org"):
+        import smtplib as smtplib_module
+
+        for k in ("SOGO_SMTP_FROM",):
+            monkeypatch.delenv(k, raising=False)
+        if env:
+            monkeypatch.setenv("SOGO_SMTP_FROM", env)
+
+        class Settings:
+            SOGO_P_DB_TYPE = "PostgreSQL"
+
+            def get_db_settings(self):
+                return {"host": "localhost", "database": "test"}
+
+        if settings_from is not ...:
+            Settings.SOGO_P_SMTP_FROM = settings_from
+        module.process_settings = Settings()
+
+        sent = {}
+        class FakeSMTP:
+            def __init__(self, host, port, timeout=None):
+                pass
+            def __enter__(self):
+                return self
+            def __exit__(self, *exc):
+                return False
+            def send_message(self, msg):
+                sent["from"] = msg["From"]
+                sent["to"] = msg["To"]
+        monkeypatch.setattr(smtplib_module, "SMTP", FakeSMTP)
+        module.send_reset_email(
+            recipient_email=recipient, recipient_name="Alice", reset_link="http://x/reset?t=abc",
+        )
+        return sent
+
+    def test_sender_defaults_to_the_recipient_domain(self, module, monkeypatch):
+        sent = self._send(module, monkeypatch)
+        assert sent["from"] == "noreply@example.org"
+
+    def test_env_sender_wins(self, module, monkeypatch):
+        sent = self._send(module, monkeypatch, env="no-reply@uni.example")
+        assert sent["from"] == "no-reply@uni.example"
+
+    def test_process_setting_beats_the_derived_default(self, module, monkeypatch):
+        sent = self._send(module, monkeypatch, settings_from="noreply@example.com")
+        assert sent["from"] == "noreply@example.com"
+

@@ -18,6 +18,7 @@ Flow
 
 from __future__ import annotations
 
+import os
 import secrets
 import smtplib
 import ssl
@@ -256,8 +257,15 @@ class ModulePasswordReset:
             # in-network container port (MX); 20025 is only the host-published one
             smtp_port = getattr(self.process_settings, "SOGO_P_SMTP_PORT", 25)
 
-        # Read sender address from config or use default
-        from_addr = getattr(self.process_settings, "SOGO_P_SMTP_FROM", "noreply@sogo6.local")
+        # Sender: SOGO_SMTP_FROM, else the process setting, else noreply@<recipient
+        # domain. A fixed sender in a domain that does not exist (the former
+        # noreply@sogo6.local) fails SPF, DKIM and DMARC and lands in Junk.
+        recipient_domain = recipient_email.rpartition("@")[2]
+        from_addr = (
+            os.environ.get("SOGO_SMTP_FROM")
+            or getattr(self.process_settings, "SOGO_P_SMTP_FROM", None)
+            or (f"noreply@{recipient_domain}" if recipient_domain else "noreply@localhost")
+        )
 
         subject = "Password Reset — SOGo"
         body = (
