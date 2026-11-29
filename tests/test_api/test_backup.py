@@ -44,6 +44,10 @@ def backup_dir(monkeypatch, tmp_path):
     cache.delete("backup:history", "backup:config")
     monkeypatch.setenv("SOGO_BACKUP_DIR", str(tmp_path))
     monkeypatch.setenv("SOGO_BACKUP_MAX_HISTORY", "50")
+    # Backups are encrypted at rest by default (GDPR Art. 32 — covered by
+    # tests/test_api/test_backup_encryption.py); these legacy tests assert
+    # on plaintext artifacts, so pin them to plaintext explicitly.
+    monkeypatch.setenv("SOGO_BACKUP_ENCRYPT", "0")
     return tmp_path
 
 

@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import time
 from flask import request
 from flask.views import MethodView
@@ -109,12 +110,31 @@ def audit(action: str, actor: str = "", target: str = "", detail: str = "", ip: 
 
     cache.zset_add(_AUDIT_ZSET, json.dumps(entry, sort_keys=True), float(seq))
 
+    # GDPR Art. 5(1)(e): the audit log holds IP addresses and actor/target
+    # identifiers — honour a configured time-based retention window.
+    retention_days = int(os.environ.get("SOGO_AUDIT_RETENTION_DAYS", "0") or 0)
+    if retention_days > 0:
+        cutoff = int(time.time()) - retention_days * 86400
+        stale = [
+            m for m in cache.zset_revrange(_AUDIT_ZSET, 0, -1)
+            if _safe_entry(m).get("timestamp", 0) < cutoff
+        ]
+        if stale:
+            cache.zset_remove(_AUDIT_ZSET, *stale)
+
     total = cache.zset_count(_AUDIT_ZSET)
     if total > _MAX_ENTRIES:
         # Real retention: drop the lowest-scoring (oldest) members.
         cache.zset_trim(_AUDIT_ZSET, _MAX_ENTRIES)
 
     logger_api.debug("Audit seq=%d: %s by %s", seq, action, actor)
+
+
+def _safe_entry(member: str) -> dict:
+    try:
+        return json.loads(member)
+    except Exception:
+        return {}
 
 
 def _all_entries() -> list[dict]:

@@ -196,3 +196,45 @@ def decrypt_gcm(encrypted: str, context: str = "default") -> str:
         # GCM raises InvalidTag on wrong key or tampered data
         raise ValueError("Decryption failed or data corrupted") from exc
     return plaintext.decode("utf-8")
+
+
+def encrypt_bytes(data: bytes, context: str = "default") -> bytes:
+    """Encrypt raw bytes with authenticated AES-256-GCM (same key schedule as :func:`encrypt_gcm`).
+
+    Output format (raw bytes): ``version(1) || nonce(12) || tag(16) || ciphertext``.
+    Used for binary artifacts such as backups, where base64 text is wasteful.
+
+    :raises ValueError: If the master encryption key is not configured
+    """
+    if not data:
+        return b""
+    key = _derive_key(context.encode("utf-8"), b"sogo-at-rest-gcm-v1")
+    nonce = os.urandom(12)
+    encryptor = Cipher(
+        algorithms.AES(key), modes.GCM(nonce), backend=default_backend()
+    ).encryptor()
+    ciphertext = encryptor.update(data) + encryptor.finalize()
+    return b"\x01" + nonce + encryptor.tag + ciphertext
+
+
+def decrypt_bytes(blob: bytes, context: str = "default") -> bytes:
+    """Decrypt bytes produced by :func:`encrypt_bytes`.
+
+    :raises ValueError: On corrupted data, wrong key, or unsupported version
+    """
+    if not blob:
+        return b""
+    if len(blob) < 1 + 12 + 16:
+        raise ValueError("Payload too short")
+    version, nonce, tag, ciphertext = blob[0], blob[1:13], blob[13:29], blob[29:]
+    if version != 0x01:
+        raise ValueError(f"Unsupported encryption version 0x{version:02x}")
+    key = _derive_key(context.encode("utf-8"), b"sogo-at-rest-gcm-v1")
+    try:
+        decryptor = Cipher(
+            algorithms.AES(key), modes.GCM(nonce, tag), backend=default_backend()
+        ).decryptor()
+        return decryptor.update(ciphertext) + decryptor.finalize()
+    except Exception as exc:
+        # GCM raises InvalidTag on wrong key or tampered data
+        raise ValueError("Decryption failed or data corrupted") from exc

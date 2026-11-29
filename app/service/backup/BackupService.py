@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from app.utils.logger.logger import logger_api
+from app.utils.maths.crypto_utils import decrypt_bytes, encrypt_bytes
 
 _SECRET_NAME_RE = re.compile(
     r"(PASS|SECRET|TOKEN|KEYWORD|PASSWORD|_ENC_|VOUCHER|CREDENTIAL|PRIVATE)", re.IGNORECASE
@@ -74,6 +75,19 @@ class BackupService:
         self.backup_dir = Path(backup_dir or default_dir)
         self.max_history = int(self.env.get("SOGO_BACKUP_MAX_HISTORY", "50"))
         self.ldap_timeout = float(self.env.get("SOGO_BACKUP_LDAP_TIMEOUT", "5"))
+        # GDPR Art. 32(1)(d): backups contain personal data (mail metadata,
+        # LDAP dump, sessions) — encrypt artifacts at rest with the
+        # SOGO_AES_ENC_KEY master key unless explicitly disabled. Without a
+        # key we refuse to pretend: backups stay plaintext and are flagged.
+        self.encrypt_backups = self.env.get("SOGO_BACKUP_ENCRYPT", "1").lower() not in ("0", "false", "no")
+        if self.encrypt_backups:
+            try:
+                encrypt_bytes(b"probe", "backup")
+            except ValueError:
+                logger_api.warning(
+                    "SOGO_AES_ENC_KEY not set — backup artifacts will be stored UNENCRYPTED"
+                )
+                self.encrypt_backups = False
 
     # ------------------------------------------------------------------ #
     # Public API
@@ -84,6 +98,7 @@ class BackupService:
         started = self.now()
         backup_dir = self.backup_dir / f"backup-{backup_id}"
         backup_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(backup_dir, 0o700)  # GDPR Art. 32: backups hold personal data
 
         sources: dict[str, dict] = {}
         sources["redis"] = self._dump_redis(backup_dir)
@@ -117,7 +132,9 @@ class BackupService:
         # a self-hash of the manifest file would be circular (including the
         # hash changes the bytes it hashes), so none is claimed
         manifest_bytes = json.dumps(manifest, indent=2, default=str).encode("utf-8")
-        (backup_dir / "manifest.json").write_bytes(manifest_bytes)
+        manifest_path = backup_dir / "manifest.json"
+        manifest_path.write_bytes(manifest_bytes)
+        os.chmod(manifest_path, 0o600)
 
         entry = {
             "id": backup_id,
@@ -181,7 +198,9 @@ class BackupService:
         result["checksum_mismatch"] = mismatches
         result["artifact_missing"] = missing
         result["found"] = True
-        result["entries_count"] = self._snapshot_entry_count(backup_dir)
+        result["entries_count"] = self._snapshot_entry_count(
+            backup_dir, encrypted=bool(sources.get("redis", {}).get("encrypted"))
+        )
         result["valid"] = (
             not mismatches
             and not missing
@@ -221,7 +240,7 @@ class BackupService:
                 "reason": "integrity check failed: artifact was modified (sha256 mismatch)",
             }
 
-        snapshot = self._load_snapshot(artifact_path)
+        snapshot = self._load_snapshot(artifact_path, encrypted=bool(redis_src.get("encrypted")))
         if snapshot is None:
             return {"restored": False, "reason": "snapshot could not be decompressed/parsed"}
 
@@ -254,14 +273,13 @@ class BackupService:
         payload = json.dumps(snapshot, default=str).encode("utf-8")
         gz = gzip.compress(payload, compresslevel=6)
         artifact = "redis_snapshot.json.gz"
-        (backup_dir / artifact).write_bytes(gz)
+        written = self._write_artifact(backup_dir, artifact, gz)
         return {
             "status": _SOURCE_OK,
             "artifact": artifact,
-            "size_bytes": len(gz),
             "entries": len(snapshot),
-            "sha256": hashlib.sha256(gz).hexdigest(),
             "duration_s": round(self.now() - started, 3),
+            **written,
         }
 
     def _read_key(self, key: str) -> dict | None:
@@ -324,16 +342,36 @@ class BackupService:
             applied += 1
         return applied
 
-    def _snapshot_entry_count(self, backup_dir: Path) -> int | None:
+    def _snapshot_entry_count(self, backup_dir: Path, encrypted: bool = False) -> int | None:
         artifact = backup_dir / "redis_snapshot.json.gz"
         if not artifact.is_file():
             return None
-        snapshot = self._load_snapshot(artifact)
+        snapshot = self._load_snapshot(artifact, encrypted=encrypted)
         return len(snapshot) if snapshot is not None else None
 
-    def _load_snapshot(self, artifact_path: Path) -> list[dict] | None:
+    def _write_artifact(self, backup_dir: Path, artifact: str, payload: bytes) -> dict:
+        """Write an artifact (encrypted at rest when a master key is configured).
+
+        Returns the manifest fields for the *stored* bytes: size, sha256 and
+        the ``encrypted`` flag, so verify() hashes what is actually on disk
+        and restore() knows whether to decrypt first.
+        """
+        stored = encrypt_bytes(payload, "backup") if self.encrypt_backups else payload
+        path = backup_dir / artifact
+        path.write_bytes(stored)
+        os.chmod(path, 0o600)
+        return {
+            "size_bytes": len(stored),
+            "sha256": hashlib.sha256(stored).hexdigest(),
+            "encrypted": self.encrypt_backups,
+        }
+
+    def _load_snapshot(self, artifact_path: Path, encrypted: bool = False) -> list[dict] | None:
         try:
-            return json.loads(gzip.decompress(artifact_path.read_bytes()).decode("utf-8"))
+            data = artifact_path.read_bytes()
+            if encrypted:
+                data = decrypt_bytes(data, "backup")
+            return json.loads(gzip.decompress(data).decode("utf-8"))
         except Exception:  # pylint: disable=broad-except
             return None
 
@@ -364,13 +402,13 @@ class BackupService:
                 "artifact": None,
             }
         artifact = "ldap.ldif"
-        (backup_dir / artifact).write_bytes(proc.stdout.encode("utf-8"))
+        raw = proc.stdout.encode("utf-8")
+        written = self._write_artifact(backup_dir, artifact, raw)
         return {
             "status": _SOURCE_OK,
             "artifact": artifact,
-            "size_bytes": len(proc.stdout.encode("utf-8")),
-            "sha256": hashlib.sha256(proc.stdout.encode("utf-8")).hexdigest(),
             "duration_s": round(self.now() - started, 3),
+            **written,
         }
 
     def _dump_postgres(self, backup_dir: Path) -> dict:
@@ -406,14 +444,13 @@ class BackupService:
             payload = json.dumps({"tables": dump}, default=str).encode("utf-8")
             gz = gzip.compress(payload, compresslevel=6)
             artifact = "postgres_dump.json.gz"
-            (backup_dir / artifact).write_bytes(gz)
+            written = self._write_artifact(backup_dir, artifact, gz)
             return {
                 "status": _SOURCE_OK,
                 "artifact": artifact,
-                "size_bytes": len(gz),
                 "tables": len(tables),
-                "sha256": hashlib.sha256(gz).hexdigest(),
                 "duration_s": round(self.now() - started, 3),
+                **written,
             }
         except Exception as exc:  # pylint: disable=broad-except
             return {"status": _SOURCE_SKIP, "error": f"PostgreSQL unreachable: {str(exc)[:200]}", "artifact": None}
@@ -446,13 +483,12 @@ class BackupService:
                 config[name] = _redact(name, value)
         payload = json.dumps(config, indent=2).encode("utf-8")
         artifact = "config.json"
-        (backup_dir / artifact).write_bytes(payload)
+        written = self._write_artifact(backup_dir, artifact, payload)
         return {
             "status": _SOURCE_OK,
             "artifact": artifact,
-            "size_bytes": len(payload),
             "vars": len(config),
-            "sha256": hashlib.sha256(payload).hexdigest(),
+            **written,
         }
 
     # ------------------------------------------------------------------ #
