@@ -61,12 +61,16 @@ def _call_intercom(path: str, method: str = "GET", body: dict | None = None, tok
 
     if body is not None:
         data = json.dumps(body).encode()
-        sig = _sign_payload(body)
-        headers["X-Intercom-Signature"] = sig
     if token:
         headers["Authorization"] = f"Bearer {token}"
 
     try:
+        # Signature computed inside the guard so a missing/weak intercom
+        # configuration (no INTERCOM_SHARED_SECRET, unreachable service, …)
+        # degrades to a clean ERROR_INTERCOM_UNREACHABLE (503 S000491) instead
+        # of leaking an unhandled 500 "Undefined Error".
+        if body is not None:
+            headers["X-Intercom-Signature"] = _sign_payload(body)
         req = urllib.request.Request(url, data=data, headers=headers, method=method)
         resp = urllib.request.urlopen(req, timeout=10)
         return json.loads(resp.read().decode())
