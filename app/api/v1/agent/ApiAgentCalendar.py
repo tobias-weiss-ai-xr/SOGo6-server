@@ -8,7 +8,7 @@ import json
 from flask import g, request
 from flask.views import MethodView
 from flask.typing import ResponseReturnValue
-from marshmallow import Schema, fields, validate
+from marshmallow import Schema, fields, validate, ValidationError
 
 from app.service import sogo_cache
 from app.utils import errors as err
@@ -98,7 +98,13 @@ class AgentCalendarEvents(MethodView):
             return guard
 
         calendar_key = request.args.get("calendar_key")
-        response, status = calendar_interface().get_events(calendar_key, _events_query_args())
+        try:
+            args = _events_query_args()
+        except ValidationError:
+            # SEC-10: a manual Schema().load raises ValidationError outside
+            # flask-smorest's @blp.arguments handler → bare 500. Map to 400.
+            return create_api_base_response(None, err.ERROR_VALIDATION_ERROR)
+        response, status = calendar_interface().get_events(calendar_key, args)
         return response, status
 
     @blp.arguments(AgentEventCreateSchema)
@@ -144,7 +150,10 @@ class AgentCalendarEventDetail(MethodView):
         if guard is not None:
             return guard
         from app.api.v1.calendar.schemas.event import CalendarEventDeleteArgsSchema
-        args = CalendarEventDeleteArgsSchema().load(request.args)
+        try:
+            args = CalendarEventDeleteArgsSchema().load(request.args)
+        except ValidationError:
+            return create_api_base_response(None, err.ERROR_VALIDATION_ERROR)
         return calendar_interface().delete_event(event_key, recurrence_id=args.get("recurrence_id"))
 
 
@@ -164,11 +173,17 @@ class AgentCalendarFreebusy(MethodView):
         target_uids = [u.strip() for u in uids_raw.split(",") if u.strip()]
         if not target_uids or not request.args.get("from") or not request.args.get("to"):
             return create_api_base_response(None, err.ERROR_VALIDATION_FAILED)
-        body = {
-            "target_uids": target_uids,
-            "start": request.args.get("from"),
-            "end": request.args.get("to"),
-        }
+        from app.api.v1.calendar.schemas.freebusy import FreeBusyRequestSchema
+        try:
+            # SEC-10b: validate + parse dates here (DateTimeUtcField) — the
+            # interface expects datetime objects, not raw query strings.
+            body = FreeBusyRequestSchema().load({
+                "target_uids": target_uids,
+                "start": request.args.get("from"),
+                "end": request.args.get("to"),
+            })
+        except ValidationError:
+            return create_api_base_response(None, err.ERROR_VALIDATION_ERROR)
         return calendar_interface().get_freebusy(body)
 
 
@@ -209,7 +224,6 @@ class AgentCalendarSlotBook(MethodView):
         raw = cache.get(f"{_SLOT_PREFIX}{slot_id}", str)
         if not raw:
             return create_api_base_response(None, err.ERROR_NOT_FOUND)
-        slot = json.loads(raw)
         booking_contact = {
             "name": g.user.cn or g.user.uid,
             "email": g.user.mail or g.user.uid,
