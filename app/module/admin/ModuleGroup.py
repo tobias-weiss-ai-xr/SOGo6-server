@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from app.config.db import tables as tbl
 from app.config.settings.DomainSettings import UserSourceSettingsObj
-from app.manager.ldap.ClientLdap import ClientLdap
+from app.manager.ldap.ClientLdap import ClientLdap, ldap_escape
 from app.utils.db.Condition import NotEqualCondition
 from app.utils.exceptions import RequestException
 from app.utils.logger.logger import logger
@@ -201,8 +201,10 @@ class ModuleGroup:
         Assumes email = uid@domain; uid is the LDAP uid attribute.
         """
         client = self._get_ldap_client()
-        # local-part = uid
-        uid = email.split("@")[0]
+        # local-part = uid; escape it — a raw uid here is an LDAP filter
+        # injection (SEC-07): 'x*)(uid=admin' would match admin's entry and
+        # the resolved DN is then written into group membership by the caller.
+        uid = ldap_escape(email.split("@")[0])
         entries = client.search_entries(
             base_dn=self._users_base,
             l_filter=f"(&(uid={uid})(objectClass=inetOrgPerson))",
