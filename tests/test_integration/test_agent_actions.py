@@ -29,6 +29,12 @@ def mint_token(app):
 
     def _mint(uid: str = "agent-it", domain: str = "example.org", scopes: list | None = None):
         user = User(uid, "integration-test-password", domain=domain)
+        # Mirror the login path (ModuleUserSource sets mail from the user
+        # source; a real token is only ever minted for a user who logged in).
+        # Without it the mail logins fall back to "" and IMAP would be asked
+        # to log in as nobody.
+        user.mail = f"{uid}@{domain}"
+        user.login_mail_server = user.mail
         # Mirror login onboarding: a token user needs a profile row, exactly
         # like a real first login would have created.
         profile_module = ModuleUserProfile(process_config, default_domain_settings)
@@ -129,13 +135,15 @@ class TestScopeEnforcement:
         assert events.status_code != 403
 
     def test_read_token_is_credential_complete_for_mail(self, client, mint_token):
-        """Regression: the token-rebuilt user must carry the IMAP login.
+        """Regression: the token-rebuilt user must carry the mail logins.
 
         Scope checks pass before any backend contact, so a token whose session
-        lacked ``login_mail_server`` passed every scope test and still failed
-        every mail read with S000310 (IMAP logged in as ""). The login is what
-        ModuleMail hands to IMAP; assert it directly, then that a mail read is
-        not refused for credentials (the backend may be absent in CI).
+        lacked ``login_mail_server`` passed every scope test here and still
+        failed every real mail read with S000310 (IMAP was asked to log in as
+        "" -> anonymous peer login). ModuleMail._get_user_conf hands exactly
+        user.login_mail_server / _outgoing / _filtering to IMAP/SMTP/Sieve,
+        so the token boundary is where credential-completeness is pinned.
+        The end-to-end proof with a real mailbox is deploy/ci/mcp-gate.py.
         """
         from app.api.v1.user import ApiApiTokens as m
         from app.config.settings.ProcessSetting import process_config
@@ -144,17 +152,9 @@ class TestScopeEnforcement:
         uid, data = m.verify_api_token(token, process_setting=process_config)
         assert uid == "agent-it"
         rebuilt = data["_user"]
-        # mint_token stores the session of User("agent-it", domain=...). mail is
-        # only ever set by the user source, so for this user it is "" and the
-        # fallback cannot invent one — the point here is that it is not None
-        # and equals mail (never a stale/garbled value from the cipher).
-        assert rebuilt.login_mail_server == rebuilt.mail
-        assert rebuilt.login_mail_outgoing == rebuilt.mail
-        assert rebuilt.login_mail_filtering == rebuilt.mail
-
-        resp = client.get("/api/user/v1/agent/mail/folders", headers={"Authorization": f"Bearer {token}"})
-        body = resp.get_json() or {}
-        assert body.get("error_code") != "S000310", body
+        assert rebuilt.login_mail_server == "agent-it@example.org"
+        assert rebuilt.login_mail_outgoing == "agent-it@example.org"
+        assert rebuilt.login_mail_filtering == "agent-it@example.org"
 
 
 class TestImpersonation:
