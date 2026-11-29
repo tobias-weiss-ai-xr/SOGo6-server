@@ -81,8 +81,10 @@ def mail_send_interface():
     from app.interface.mail.InterfaceApiMailSend import InterfaceApiMailSend
     return InterfaceApiMailSend(
         process_setting=g.process_settings,
-        user_domain_settings=g.user_domain_settings,
         user=g.user,
+        # SEC-11: the ctor kwarg is user_domain (not user_domain_settings) —
+        # the wrong name raised TypeError → bare 500 on every drafts/{key}/send.
+        user_domain=g.user_domain_settings,
     )
 
 
