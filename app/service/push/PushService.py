@@ -15,7 +15,9 @@ import time
 import urllib.request
 
 from app.service import sogo_cache
+from app.utils.exceptions import RequestException
 from app.utils.logger.logger import logger_api
+from app.utils.net.ssrf import require_public_https_url
 
 # VAPID keys (should be loaded from config/env in production)
 _VAPID_PRIVATE_KEY: str = ""
@@ -208,6 +210,13 @@ class PushService:
         """Send encrypted push to a single subscription. Returns True on success."""
         endpoint = subscription.get("endpoint", "")
         if not endpoint:
+            return False
+        # SSRF gate: only public https push endpoints are contacted (the write
+        # path enforces this too; this is defense in depth for old rows).
+        try:
+            require_public_https_url(endpoint)
+        except RequestException:
+            logger_api.warning("Skipping push to disallowed endpoint %s", endpoint[:40])
             return False
 
         headers = {

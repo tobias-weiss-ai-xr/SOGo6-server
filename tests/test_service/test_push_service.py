@@ -248,7 +248,7 @@ class TestPushService:
         assert sent == 0
 
     def test_send_notification_custom_icon(self, service):
-        subscription = {"endpoint": "https://test.com", "keys": {}}
+        subscription = {"endpoint": "https://fcm.googleapis.com/icon", "keys": {}}
         service.cache.scan.return_value = ["push:sub:user1:abc"]
         service.cache.get.return_value = json.dumps(subscription)
 
@@ -271,7 +271,7 @@ class TestPushService:
                 assert payload["icon"] == "/custom/icon.png"
 
     def test_send_notification_custom_url(self, service):
-        subscription = {"endpoint": "https://test.com", "keys": {}}
+        subscription = {"endpoint": "https://fcm.googleapis.com/url", "keys": {}}
         service.cache.scan.return_value = ["push:sub:user1:abc"]
         service.cache.get.return_value = json.dumps(subscription)
 

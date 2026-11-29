@@ -15,7 +15,9 @@ import time
 import urllib.request
 
 from app.service import sogo_cache
+from app.utils.exceptions import RequestException
 from app.utils.logger.logger import logger_api
+from app.utils.net.ssrf import require_public_https_url
 
 # VAPID keys (should be loaded from config/env in production)
 _VAPID_PRIVATE_KEY: str = ""
@@ -123,7 +125,13 @@ class PushService:
         :param user_uid: User identifier
         :param subscription: Push subscription object from browser
             {endpoint, keys: {p256dh, auth}}
+        :raises RequestException: If the endpoint is not a public https URL
+            (SSRF guard — the server will later POST to this URL).
         """
+        # SSRF gate on the write path: the stored endpoint is later contacted
+        # by this server (``_send_to_subscription``); only public https push
+        # endpoints (FCM, Mozilla autopush, …) are acceptable.
+        require_public_https_url(subscription["endpoint"])
         key = f"{_PUSH_SUB_PREFIX}{user_uid}:{hashlib.sha256(subscription['endpoint'].encode()).hexdigest()[:16]}"
         self.cache.set(key, json.dumps(subscription), ttl=86400 * 365)
         logger_api.info("Push subscription stored for user %s", user_uid)
@@ -190,6 +198,13 @@ class PushService:
         """Send encrypted push to a single subscription."""
         endpoint = subscription.get("endpoint", "")
         if not endpoint:
+            return
+        # Defense in depth: re-validate at send time (the write-path gate may
+        # not cover subscriptions stored before this guard existed).
+        try:
+            require_public_https_url(endpoint)
+        except RequestException:
+            logger_api.warning("Skipping push to disallowed endpoint %s", endpoint[:40])
             return
 
         headers = {

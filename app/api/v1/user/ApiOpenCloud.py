@@ -132,7 +132,10 @@ class ApiOpenCloudFileBrowse(MethodView):
         path = request.args.get("path", "/")
         file_type = request.args.get("type", "all")
 
-        browse_url = f"/api/v1/files/browse?path={path}&type={file_type}"
+        # Quote both values: they are user input embedded into an internal
+        # HTTP URL — unquoted ``&``/``?``/``#`` would let a caller smuggle
+        # extra query parameters into the trusted intercom service.
+        browse_url = f"/api/v1/files/browse?path={urllib.parse.quote(path, safe='')}&type={urllib.parse.quote(file_type, safe='')}"
         result = _call_intercom(browse_url, "GET", token=access_token)
 
         if result:
