@@ -69,6 +69,53 @@ def _expand_env_in_settings(data):
     return data
 
 
+def _ensure_openid_allow_redirect(data: dict, public_base_url: str, redirect_domains: str) -> dict:
+    """
+    Make a first-boot ``openid`` configuration complete without asking the
+    operator to hand-maintain ``SOGO_D_OPENID_ALLOW_REDIRECT``.
+
+    The schema requires that list as soon as ``SOGO_D_AUTH_TYPE`` is
+    ``openid``: it is the set of UI callback faces the IdP may redirect back
+    to (``{PUBLIC_BASE_URL}/api/user/v1/auth/callback/{domain}``). It has to
+    stay in lockstep with the IdP client registration, so it is derived here
+    from the public base URL and the tenant domains the deployment exposes
+    (``SOGO_D_OPENID_REDIRECT_DOMAINS``, comma separated) — both the public
+    face and the ``*.local`` face of each, as http and https.
+
+    An explicit non-empty list in the init data always wins; a placeholder
+    that expanded to an empty string is treated as "not provided".
+    Returns a new dict; the input is not mutated.
+    """
+    auth = data.get("AUTH_SETTINGS") if isinstance(data, dict) else None
+    if not isinstance(auth, dict) or auth.get("SOGO_D_AUTH_TYPE") != "openid":
+        return data
+    existing = auth.get("SOGO_D_OPENID_ALLOW_REDIRECT")
+    if isinstance(existing, list) and existing:
+        return data
+    if isinstance(existing, str) and existing.strip():
+        return data
+    base = (public_base_url or "").rstrip("/")
+    if not base:
+        return data  # nothing can be derived reliably — let the schema report it
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(base)
+    host = parts.hostname or ""
+    scheme = parts.scheme or "https"
+    uris: list[str] = []
+    for domain in dict.fromkeys(d.strip() for d in (redirect_domains or "").split(",") if d.strip()):
+        path = f"{base}/api/user/v1/auth/callback/{domain}"
+        uris.append(path)
+        if host:
+            uris.append(f"http://{host}/api/user/v1/auth/callback/{domain}")
+        local = f"{domain.split('.', 1)[0]}.local"
+        if local != domain:
+            uris.append(f"{base}/api/user/v1/auth/callback/{local}")
+    new_auth = dict(auth)
+    new_auth["SOGO_D_OPENID_ALLOW_REDIRECT"] = uris
+    return {**data, "AUTH_SETTINGS": new_auth}
+
+
 def check_basic_config() -> bool:
     """
     Check if SOGo is already configured with a system config and default domain settings.
@@ -111,6 +158,11 @@ def check_basic_config() -> bool:
     # so secrets are never committed to the init JSON files.
     system_settings = _expand_env_in_settings(system_data["settings"])
     domain_settings = _expand_env_in_settings(domain_data["settings"])
+    domain_settings = _ensure_openid_allow_redirect(
+        domain_settings,
+        process_config.SOGO_P_PUBLIC_BASE_URL,
+        os.getenv("SOGO_D_OPENID_REDIRECT_DOMAINS", ""),
+    )
 
     errors: list[str] = []
 

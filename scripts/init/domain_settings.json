@@ -27,7 +27,10 @@
       }
     },
     "AUTH_SETTINGS": {
-      "SOGO_D_AUTH_TYPE": "plain",
+      "SOGO_D_AUTH_TYPE": "openid",
+      "SOGO_D_OPENID_CLIENT_NAME": "${SOGO_OIDC_CLIENT_ID}",
+      "SOGO_D_OPENID_CLIENT_SECRET": "${SOGO_OIDC_CLIENT_SECRET}",
+      "SOGO_D_OPENID_CONFIG_URL": "${SOGO_D_OPENID_CONFIG_URL}",
       "SOGO_D_LOGIN_MFA": true,
       "SOGO_D_OPENID_EMAIL": "email",
       "SOGO_D_OPENID_SCOPE": "openid profile email",
@@ -47,7 +50,7 @@
       "SOGO_D_OPENID_REFRESH_ENABLE": true,
       "SOGO_D_LOGIN_CHECK_BLOCK_TIME": 300,
       "SOGO_D_LOGIN_CHECK_MAX_ATTEMPT": 0,
-      "SOGO_D_OPENID_ENDSESSION_ENABLED": false,
+      "SOGO_D_OPENID_ENDSESSION_ENABLED": true,
       "SOGO_D_OPENID_FETCH_USER_PROFILE": true,
       "SOGO_D_OPENID_TOKEN_CHECK_INTERVAL": 0
     },
@@ -88,7 +91,7 @@
       "SOGO_D_SIEVE_SERVER": "stalwart",
       "SOGO_D_SIEVE_VERIFY_CERT": false,
       "SOGO_D_SMTP_AUTH_MECH": "xoauth2",
-      "SOGO_D_SMTP_ENCRYPTION": "STARTTLS",
+      "SOGO_D_SMTP_ENCRYPTION": "StartTLS",
       "SOGO_D_SMTP_MASTER_ENABLED": false,
       "SOGO_D_SMTP_PORT": 587,
       "SOGO_D_SMTP_SERVER": "stalwart",

@@ -58,12 +58,24 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     FLASK_ENV=production \
     PYTHONPATH=/app \
-    PIP_NO_CACHE_DIR=off
+    PIP_NO_CACHE_DIR=off \
+    SOGO_INIT_SYSTEM_SETTINGS_PATH=/app/scripts/init/system_settings.json \
+    SOGO_INIT_DOMAIN_SETTINGS_PATH=/app/scripts/init/domain_settings.json
 
 # Copy Python packages and app code from builder
 COPY --from=builder /usr/local/lib/python3.11/site-packages /usr/local/lib/python3.11/site-packages
 COPY --from=builder /usr/local/bin /usr/local/bin
 COPY --from=builder /build/app /app/app
+
+# Ship the bootstrap init JSONs (system + default-domain settings) into the
+# runtime image so a fresh install auto-initializes on first boot via
+# check_basic_config()/init_sogo — without them every deployment parks in the
+# S000001 "Sogo Has Not Been Configured Yet" state and the webmail login page
+# reports "Unable to reach the server". The default-domain file carries a
+# PostgreSQL users-table user source (no LDAP); ${VAR} placeholders are
+# expanded from the environment at init time.
+# (Re-added after the python:3.11 rewrite dropped it — 4a79647 → 67745b5.)
+COPY --from=builder /build/scripts/init /app/scripts/init
 
 # Create log directory and non-root user
 RUN mkdir -p /var/log/sogo /var/lib/sogo6/uploads/tmp /var/lib/sogo6/uploads && \
