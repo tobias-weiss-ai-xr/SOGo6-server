@@ -22,6 +22,12 @@ USER_EMAIL  = "email"
 USER_SRC_ID = "source_id"
 USER_CN     = "cn"
 USER_AUTH_METHOD = "auth_method"  # how this session authenticated: "" (password) | "oidc" | "saml2"
+# Per-service mail logins (ModuleUserSource fills them from the user source:
+# US_MAIL_SERVER_LOGIN etc., default = mail address). Persisted so a session-
+# rebuilt user (API token, voucher) is credential-complete for IMAP/SMTP/Sieve.
+USER_LOGIN_MAIL_SERVER    = "login_mail_server"
+USER_LOGIN_MAIL_OUTGOING = "login_mail_outgoing"
+USER_LOGIN_MAIL_FILTERING = "login_mail_filtering"
 SESSION_KEY = "session_key"
 SESSION_LAST_SEEN = "last_activity"
 SESSION_SENSITIVE = "sensitive_data"

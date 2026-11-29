@@ -81,6 +81,12 @@ class User:
         user.mail = user_session[cs.USER_EMAIL]
         user.source_id = user_session[cs.USER_SRC_ID]
         user.auth_method = user_session.get(cs.USER_AUTH_METHOD, "")
+        # Mail logins: fall back to the mail address for sessions written before
+        # these keys existed (same default ModuleUserSource applies at login).
+        # Without this, token-authenticated mail calls log in to IMAP as "".
+        user.login_mail_server = user_session.get(cs.USER_LOGIN_MAIL_SERVER) or user.mail
+        user.login_mail_outgoing = user_session.get(cs.USER_LOGIN_MAIL_OUTGOING) or user.mail
+        user.login_mail_filtering = user_session.get(cs.USER_LOGIN_MAIL_FILTERING) or user.mail
         return user
 
     def __init__(self, uid:str, password:str= "", cn:str= "", domain:str= "", is_domainless:bool = False):
@@ -146,7 +152,10 @@ class User:
             cs.USER_DOMAIN: self.domain,
             cs.USER_EMAIL:  self.mail,
             cs.USER_SRC_ID: self.source_id,
-            cs.USER_AUTH_METHOD: self.auth_method
+            cs.USER_AUTH_METHOD: self.auth_method,
+            cs.USER_LOGIN_MAIL_SERVER:    self.login_mail_server,
+            cs.USER_LOGIN_MAIL_OUTGOING: self.login_mail_outgoing,
+            cs.USER_LOGIN_MAIL_FILTERING: self.login_mail_filtering,
         }
 
         return ret

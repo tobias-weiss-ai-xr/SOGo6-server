@@ -128,6 +128,34 @@ class TestScopeEnforcement:
         )
         assert events.status_code != 403
 
+    def test_read_token_is_credential_complete_for_mail(self, client, mint_token):
+        """Regression: the token-rebuilt user must carry the IMAP login.
+
+        Scope checks pass before any backend contact, so a token whose session
+        lacked ``login_mail_server`` passed every scope test and still failed
+        every mail read with S000310 (IMAP logged in as ""). The login is what
+        ModuleMail hands to IMAP; assert it directly, then that a mail read is
+        not refused for credentials (the backend may be absent in CI).
+        """
+        from app.api.v1.user import ApiApiTokens as m
+        from app.config.settings.ProcessSetting import process_config
+
+        token, _ = mint_token(scopes=["mail:read"])
+        uid, data = m.verify_api_token(token, process_setting=process_config)
+        assert uid == "agent-it"
+        rebuilt = data["_user"]
+        # mint_token stores the session of User("agent-it", domain=...). mail is
+        # only ever set by the user source, so for this user it is "" and the
+        # fallback cannot invent one — the point here is that it is not None
+        # and equals mail (never a stale/garbled value from the cipher).
+        assert rebuilt.login_mail_server == rebuilt.mail
+        assert rebuilt.login_mail_outgoing == rebuilt.mail
+        assert rebuilt.login_mail_filtering == rebuilt.mail
+
+        resp = client.get("/api/user/v1/agent/mail/folders", headers={"Authorization": f"Bearer {token}"})
+        body = resp.get_json() or {}
+        assert body.get("error_code") != "S000310", body
+
 
 class TestImpersonation:
     """3.3 — admin issues token → acts as target → revoke → 401."""
