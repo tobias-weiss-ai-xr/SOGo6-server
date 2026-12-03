@@ -351,7 +351,13 @@ class ClientMySQL(ClientSQL):
         ret: dict = {}
         sql_query = "SELECT COLUMN_NAME, DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = %s AND TABLE_NAME = %s"
 
-        params = cast(Tuple[str, str], ("sogo", str(table_name)))
+        # Use the configured schema (db_name) — hardcoding "sogo" breaks
+        # deployments whose DB is named differently (e.g. "sogo6"):
+        # get_table_info() then always reports every table as missing and the
+        # init check re-runs CREATE TABLE on every connect, flooding Galera
+        # with TOI replays (observed 2026-12-03: ~250k 'Slave SQL: Error'
+        # lines/day fleet-wide).
+        params = cast(Tuple[str, str], (self.db_name, str(table_name)))
 
         logger_sql.info("QUERY COMMAND: %s -- params=%s", sql_query, params)
 
